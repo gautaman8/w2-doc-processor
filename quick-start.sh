@@ -4,7 +4,7 @@
 echo "🚀 Quick Start: Starting all services with retry logic..."
 
 # Start all services
-docker-compose up -d
+sudo docker compose up -d
 
 # Wait for LocalStack to be ready
 echo "⏳ Waiting for LocalStack to initialize..."
@@ -12,15 +12,15 @@ sleep 10
 
 # Run AWS setup with retry logic
 echo "🔧 Setting up AWS services..."
-./setup-aws.sh
+sudo docker compose run --rm aws-setup sh -c "apk --no-cache add zip && ./setup-aws.sh"
 
 # Deploy Lambda functions
 echo "📦 Deploying Lambda functions..."
-./deploy-lambdas.sh
+sudo docker compose run --rm aws-setup sh -c "./deploy-lambdas.sh"
 
 # Configure SQS-Lambda trigger
 echo "🔗 Configuring SQS-Lambda trigger..."
-./configure-sqs-lambda.sh
+sudo docker compose run --rm aws-setup sh -c "./configure-sqs-lambda.sh"
 
 echo "🎉 All services are ready!"
 echo "📊 Services running:"

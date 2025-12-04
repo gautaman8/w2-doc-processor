@@ -2,6 +2,7 @@ import json
 import boto3
 import logging
 import os
+import elasticapm
 
 # Configure logging
 logger = logging.getLogger()
@@ -16,6 +17,14 @@ lambda_client = boto3.client(
     region_name=os.environ.get('AWS_DEFAULT_REGION', 'us-east-1')
 )
 
+# Elastic APM Configuration
+client = elasticapm.Client(
+    service_name=os.environ.get('ELASTIC_APM_SERVICE_NAME'),
+    server_url=os.environ.get('ELASTIC_APM_SERVER_URL'),
+    environment=os.environ.get('ELASTIC_APM_ENVIRONMENT')
+)
+
+@elasticapm.capture_serverless()
 def lambda_handler(event, context):
     """
     SQS Handler Lambda function

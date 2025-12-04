@@ -1,1 +1,2 @@
 requests==2.31.0
+elastic-apm==6.21.1

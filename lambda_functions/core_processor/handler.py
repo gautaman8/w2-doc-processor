@@ -3,6 +3,7 @@ import logging
 import os
 import requests
 import boto3
+import elasticapm
 from datetime import datetime
 from urllib.parse import unquote_plus
 from w2_extractor import extract_w2_data, validate_w2_data
@@ -14,6 +15,13 @@ logger.setLevel(logging.INFO)
 
 # Initialize SQS client
 sqs = boto3.client('sqs', endpoint_url='http://localstack:4566', region_name='us-east-1')
+
+# Elastic APM Configuration
+client = elasticapm.Client(
+    service_name=os.environ.get('ELASTIC_APM_SERVICE_NAME'),
+    server_url=os.environ.get('ELASTIC_APM_SERVER_URL'),
+    environment=os.environ.get('ELASTIC_APM_ENVIRONMENT')
+)
 
 def update_w2_data_status(job_id, status, message=None):
     """Update W2 data processing status (simplified: success/failure only)"""
@@ -143,6 +151,7 @@ def publish_external_events(job_id, object_key, w2_data):
         logger.error(f"❌ Failed to publish external events for job {job_id}: {str(e)}")
         return False
 
+@apm_handler
 def lambda_handler(event, context):
     """
     Core Processor Lambda function

@@ -17,6 +17,7 @@ ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'backend', '0.0.0.0']
 
 # Application definition
 INSTALLED_APPS = [
+    'elastic_apm.contrib.django',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -28,6 +29,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'elastic_apm.contrib.django.middleware.TracingMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -107,4 +109,11 @@ LOGGING = {
         },
     },
 }
-
+# Elastic APM Configuration
+ELASTIC_APM = {
+    'SERVICE_NAME': 'doc-processor-backend',
+    'SECRET_TOKEN': '',
+    'SERVER_URL': 'http://apm-server:8200',
+    'ENVIRONMENT': 'development',
+    'DEBUG': True,
+}
