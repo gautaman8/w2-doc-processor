@@ -1,6 +1,16 @@
 import streamlit as st
 import requests
 import json
+import elasticapm
+
+# Elastic APM Configuration
+import os
+if 'elasticapm' not in st.session_state:
+    st.session_state.elasticapm = elasticapm.Client(
+        service_name=os.environ.get('ELASTIC_APM_SERVICE_NAME'),
+        server_url=os.environ.get('ELASTIC_APM_SERVER_URL'),
+        environment=os.environ.get('ELASTIC_APM_ENVIRONMENT')
+    )
 
 st.title("Document Processor")
 

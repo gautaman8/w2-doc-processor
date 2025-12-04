@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   localstack:
     image: localstack/localstack:latest
@@ -19,10 +17,10 @@ services:
     networks:
       - doc-processor-network
 
-  # SQS Queue and Lambda setup service
   aws-setup:
     image: amazon/aws-cli:latest
     container_name: doc-processor-aws-setup
+    entrypoint: /bin/sh -c
     depends_on:
       localstack:
         condition: service_healthy
@@ -31,64 +29,9 @@ services:
       - AWS_SECRET_ACCESS_KEY=test
       - AWS_DEFAULT_REGION=us-east-1
       - AWS_ENDPOINT_URL=http://localstack:4566
-    command: >
-      sh -c "
-        echo 'Waiting for LocalStack to be ready...' &&
-        sleep 10 &&
-        echo 'Creating SQS queue...' &&
-        aws --endpoint-url=http://localstack:4566 sqs create-queue --queue-name w2-file-events-queue &&
-        echo 'SQS queue created successfully' &&
-        echo 'Creating S3 bucket...' &&
-        aws --endpoint-url=http://localstack:4566 s3 mb s3://w2-bucket &&
-        echo 'Configuring S3 bucket events...' &&
-        QUEUE_URL=\$$(aws --endpoint-url=http://localstack:4566 sqs get-queue-url --queue-name w2-file-events-queue --query 'QueueUrl' --output text) &&
-        echo 'Queue URL: \$$QUEUE_URL' &&
-        QUEUE_ARN=\$$(aws --endpoint-url=http://localstack:4566 sqs get-queue-attributes --queue-url \$$QUEUE_URL --attribute-names QueueArn --query 'Attributes.QueueArn' --output text) &&
-        echo 'Queue ARN: \$$QUEUE_ARN' &&
-        aws --endpoint-url=http://localstack:4566 s3api put-bucket-notification-configuration \
-          --bucket w2-bucket \
-          --notification-configuration '{
-            \"QueueConfigurations\": [
-              {
-                \"Id\": \"w2-file-events\",
-                \"QueueArn\": \"'$$QUEUE_ARN'\",
-                \"Events\": [\"s3:ObjectCreated:*\"],
-                \"Filter\": {
-                  \"Key\": {
-                    \"FilterRules\": [
-                      {
-                        \"Name\": \"prefix\",
-                        \"Value\": \"uploads/\"
-                      }
-                    ]
-                  }
-                }
-              }
-            ]
-          }' &&
-        echo 'S3 events configured' &&
-        echo 'Initializing AWS Secrets Manager...' &&
-        API_KEY=\$$(openssl rand -hex 32) &&
-        echo 'Generated API Key: \$${API_KEY:0:8}...' &&
-        aws --endpoint-url=http://localstack:4566 \
-            --region=us-east-1 \
-            secretsmanager create-secret \
-            --name 'external-api-key' \
-            --description 'API key for external services' \
-            --secret-string \"{\\\"api_key\\\": \\\"\$$API_KEY\\\", \\\"created_at\\\": \\\"\$$(date -u +%Y-%m-%dT%H:%M:%SZ)\\\"}\" &&
-        echo 'Secret created successfully' &&
-        echo 'Verifying secret...' &&
-        aws --endpoint-url=http://localstack:4566 \
-            --region=us-east-1 \
-            secretsmanager describe-secret \
-            --secret-id 'external-api-key' &&
-        echo 'AWS setup complete!' &&
-        tail -f /dev/null
-      "
     networks:
       - doc-processor-network
 
-  # SQS Handler Lambda Function
   sqs-handler:
     build:
       context: ./lambda_functions/sqs_handler
@@ -96,15 +39,18 @@ services:
     container_name: doc-processor-sqs-handler
     depends_on:
       - aws-setup
+      - apm-server
     environment:
       - AWS_ACCESS_KEY_ID=test
       - AWS_SECRET_ACCESS_KEY=test
       - AWS_DEFAULT_REGION=us-east-1
       - AWS_ENDPOINT_URL=http://localstack:4566
+      - ELASTIC_APM_SERVICE_NAME=doc-processor-sqs-handler
+      - ELASTIC_APM_SERVER_URL=http://apm-server:8200
+      - ELASTIC_APM_ENVIRONMENT=development
     networks:
       - doc-processor-network
 
-  # Core Processor Lambda Function
   core-processor:
     build:
       context: ./lambda_functions/core_processor
@@ -112,11 +58,15 @@ services:
     container_name: doc-processor-core-processor
     depends_on:
       - aws-setup
+      - apm-server
     environment:
       - AWS_ACCESS_KEY_ID=test
       - AWS_SECRET_ACCESS_KEY=test
       - AWS_DEFAULT_REGION=us-east-1
       - AWS_ENDPOINT_URL=http://localstack:4566
+      - ELASTIC_APM_SERVICE_NAME=doc-processor-core-processor
+      - ELASTIC_APM_SERVER_URL=http://apm-server:8200
+      - ELASTIC_APM_ENVIRONMENT=development
     networks:
       - doc-processor-network
 
@@ -129,9 +79,15 @@ services:
       - "8000:8000"
     volumes:
       - ./doc_processor_backend:/app
+    environment:
+      - ELASTIC_APM_SERVICE_NAME=doc-processor-backend
+      - ELASTIC_APM_SERVER_URL=http://apm-server:8200
+      - ELASTIC_APM_ENVIRONMENT=development
     depends_on:
       localstack:
         condition: service_healthy
+      apm-server:
+        condition: service_started
     networks:
       - doc-processor-network
 
@@ -144,10 +100,56 @@ services:
       - "8501:8501"
     volumes:
       - ./frontend:/app
+    environment:
+      - ELASTIC_APM_SERVICE_NAME=doc-processor-frontend
+      - ELASTIC_APM_SERVER_URL=http://apm-server:8200
+      - ELASTIC_APM_ENVIRONMENT=development
     depends_on:
       - backend
+      - apm-server
     networks:
       - doc-processor-network
+
+  apm-server:
+    image: docker.elastic.co/apm/apm-server:7.15.0
+    container_name: doc-processor-apm-server
+    ports:
+      - "8200:8200"
+    networks:
+      - doc-processor-network
+    depends_on:
+      - elasticsearch
+    command: >
+      apm-server -e
+        -E apm-server.host="0.0.0.0:8200"
+        -E output.elasticsearch.hosts=["elasticsearch:9200"]
+        -E kibana.host="kibana:5601"
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.15.0
+    container_name: doc-processor-elasticsearch
+    environment:
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    ports:
+      - "9200:9200"
+    networks:
+      - doc-processor-network
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:7.15.0
+    container_name: doc-processor-kibana
+    ports:
+      - "5601:5601"
+    networks:
+      - doc-processor-network
+    depends_on:
+      - elasticsearch
 
 networks:
   doc-processor-network:
